@@ -1,0 +1,146 @@
+<!DOCTYPE html>
+<html lang="zh-Hant-TW">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0c5b5f">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="apple-mobile-web-app-title" content="RO 學習站">
+<meta name="robots" content="noindex, nofollow, noarchive">
+<title>學習站</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" type="image/png" sizes="192x192" href="icon-192.png">
+<link rel="apple-touch-icon" href="icon-180.png">
+<style>
+:root { --accent:#0c5b5f; --bg:#f3efe6; --elev:#fffcf6; --ink:#1e2a2d; --muted:#5a686c; --line:#d3ddd6; --danger:#8f2d2d; --soft:#d5eceb; }
+* { box-sizing: border-box; }
+html,body { margin:0; background:var(--bg); color:var(--ink); font-family:"Noto Sans TC","PingFang TC","Microsoft JhengHei","Noto Sans",sans-serif; font-size:16px; line-height:1.7; min-height:100dvh; }
+#gate { min-height:100dvh; display:grid; place-items:center; padding:1.4rem 1rem; }
+.card { width:min(26rem,100%); background:var(--elev); border:1px solid var(--line); border-radius:16px; padding:1.4rem 1.25rem 1.3rem; box-shadow:0 10px 28px rgba(20,52,58,.08); }
+.mark { width:3rem; height:3rem; border-radius:10px; background:var(--accent); color:#fff; font-weight:700; display:grid; place-items:center; letter-spacing:.04em; margin-bottom:.85rem; }
+h1 { font-size:1.2rem; margin:0 0 .35rem; color:#14343a; }
+p.lead { margin:0 0 1rem; color:var(--muted); font-size:.95rem; }
+label.pw { display:block; font-size:.88rem; margin:0 0 .3rem; }
+input[type=password], input[type=text] { width:100%; font:inherit; font-size:16px; padding:.7rem .75rem; border:1px solid #b7c5be; border-radius:10px; background:#fff; color:var(--ink); }
+.row { display:flex; align-items:center; gap:.45rem; margin:.75rem 0 1rem; font-size:.9rem; }
+.row input { width:1.1rem; height:1.1rem; accent-color:var(--accent); }
+button.go { width:100%; min-height:44px; border:0; border-radius:10px; background:var(--accent); color:#fff; font:inherit; font-weight:700; cursor:pointer; }
+button.go:disabled { opacity:.65; cursor:wait; }
+.err { color:var(--danger); min-height:1.3rem; margin:.7rem 0 0; font-size:.9rem; }
+.hint { margin:.8rem 0 0; color:var(--muted); font-size:.8rem; }
+#app[hidden], #gate[hidden] { display:none !important; }
+</style>
+</head>
+<body>
+<div id="gate">
+  <form class="card" id="gate-form" autocomplete="on">
+    <div class="mark" aria-hidden="true">RO</div>
+    <h1>加密學習站</h1>
+    <p class="lead">內容已加密，只有知道密碼的人能開啟。密碼只在你的裝置上解密，不會送到伺服器。</p>
+    <label class="pw" for="pw">站台密碼</label>
+    <input id="pw" name="password" type="password" autocomplete="current-password" required>
+    <label class="row"><input id="remember" type="checkbox"> 在這台裝置記住密碼（僅存於本機瀏覽器）</label>
+    <button class="go" type="submit" id="go">解鎖</button>
+    <p class="err" id="err" role="alert"></p>
+    <p class="hint">可從瀏覽器選單「加到主畫面」以便在手機上當應用程式開啟。筆記仍只存在這台裝置（既有筆記金鑰不變）。</p>
+  </form>
+</div>
+<div id="app" hidden></div>
+<script>
+window.RADONC_GATE = {"v":1,"iter":250000,"salt":"SxOQ9gC9sKUeQLRKb6amFw==","bundle":"1e6ed65d77d6364eeaed5a745ba5c4985ae2b700dd85d7cf7f027bdf294a33fc"};
+(function(){
+  var cfg = window.RADONC_GATE;
+  var enc = new TextEncoder();
+  var dec = new TextDecoder();
+  var STORE = "radonc-perez8:gate-pass";
+  function b64ToBytes(b64){
+    var bin = atob(b64);
+    var u = new Uint8Array(bin.length);
+    for (var i=0;i<bin.length;i++) u[i] = bin.charCodeAt(i);
+    return u;
+  }
+  async function sha256hex(s){
+    var buf = await crypto.subtle.digest("SHA-256", enc.encode(s));
+    return Array.from(new Uint8Array(buf)).map(function(b){return b.toString(16).padStart(2,"0");}).join("");
+  }
+  async function deriveKey(password, salt){
+    var base = await crypto.subtle.importKey("raw", enc.encode(password), "PBKDF2", false, ["deriveKey"]);
+    return crypto.subtle.deriveKey(
+      {name:"PBKDF2", salt:salt, iterations:cfg.iter, hash:"SHA-256"},
+      base,
+      {name:"AES-GCM", length:256},
+      false,
+      ["decrypt"]
+    );
+  }
+  async function decryptBin(key, buf){
+    var u = buf instanceof Uint8Array ? buf : new Uint8Array(buf);
+    var iv = u.slice(0, 12);
+    var ct = u.slice(12);
+    return crypto.subtle.decrypt({name:"AES-GCM", iv:iv}, key, ct);
+  }
+  async function gunzip(bytes){
+    var ds = new DecompressionStream("gzip");
+    var stream = new Blob([bytes]).stream().pipeThrough(ds);
+    return new Uint8Array(await new Response(stream).arrayBuffer());
+  }
+  function showErr(msg){
+    document.getElementById("err").textContent = msg || "";
+  }
+  async function unlock(password, remember){
+    showErr("");
+    var go = document.getElementById("go");
+    go.disabled = true;
+    go.textContent = "解密中…";
+    try {
+      var salt = b64ToBytes(cfg.salt);
+      var key = await deriveKey(password, salt);
+      var resp = await fetch("e/" + cfg.bundle + ".bin");
+      if (!resp.ok) throw new Error("bundle");
+      var plain = await decryptBin(key, await resp.arrayBuffer());
+      var bundle = JSON.parse(dec.decode(await gunzip(plain)));
+      var payloadBuf = await gunzip(b64ToBytes(bundle.payload_gz_b64));
+      var data = JSON.parse(dec.decode(payloadBuf));
+      if (remember) {
+        try { localStorage.setItem(STORE, password); } catch (e) {}
+      } else {
+        try { localStorage.removeItem(STORE); } catch (e) {}
+      }
+      window.__RADONC_CRYPTO_KEY = key;
+      window.__RADONC_PRIVATE = true;
+      window.RADONC = data;
+      var style = document.createElement("style");
+      style.textContent = bundle.css;
+      document.head.appendChild(style);
+      document.getElementById("app").innerHTML = bundle.shell;
+      document.getElementById("app").hidden = false;
+      document.getElementById("gate").hidden = true;
+      var s = document.createElement("script");
+      s.text = bundle.js;
+      document.body.appendChild(s);
+    } catch (e) {
+      showErr("密碼不正確，或這個瀏覽器無法解密。請再試一次。");
+      go.disabled = false;
+      go.textContent = "解鎖";
+      throw e;
+    }
+  }
+  document.getElementById("gate-form").addEventListener("submit", function(ev){
+    ev.preventDefault();
+    var pw = document.getElementById("pw").value;
+    var rem = document.getElementById("remember").checked;
+    unlock(pw, rem).catch(function(){});
+  });
+  try {
+    var saved = localStorage.getItem(STORE);
+    if (saved) {
+      document.getElementById("pw").value = saved;
+      document.getElementById("remember").checked = true;
+      unlock(saved, true).catch(function(){});
+    }
+  } catch (e) {}
+})();
+</script>
+</body>
+</html>
