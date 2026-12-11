@@ -1,0 +1,30 @@
+# Deploy guard for the published (encrypted) repo. Copied to site-private/.gitignore by pack_private.py.
+# Only these may be published: index.html (password gate), manifest.webmanifest, icon-*.png, .nojekyll, e/*.bin
+*.zip
+*.7z
+*.tar
+*.tar.gz
+*.tgz
+*.md
+*.txt
+*.json
+*.bak
+*.orig
+*.old
+*.map
+/site/
+/img/
+/raw/
+/private/
+/review/
+/vendor/
+/src/
+# plaintext chapter pages / plaintext index copies (the real gate is exactly /index.html)
+/ch*.html
+/index.*.html
+/index_*.html
+/*-plain*.html
+/e/*
+!/e/*.bin
+# not the manifest: it is the one .webmanifest we ship
+!/manifest.webmanifest
